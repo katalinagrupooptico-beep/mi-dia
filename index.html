@@ -1320,7 +1320,7 @@ async function cuboVentas(L){
   return n}
 async function cuboOk(btn){
   const {L,tot}=st.cubo.data,{y,m,col}=st.cubo.H;btn.disabled=true;btn.textContent='Guardando…';
-  try{const H=((await gs('get_values',{range:opTab(y)+'!'+col+'1:'+col+'600'}))||{}).values||[];const V=[];const n=Math.max(H.length,...L.map(o=>o.fila+1));
+  try{const H=((await gs('get_values',{range:opTab(y)+'!'+col+'1:'+col+'600'}))||{}).values||[];const V=[];const cbx=[...document.querySelectorAll('[data-cbx]')].filter(c=>c.checked).map(c=>+c.dataset.cbx+1);const n=Math.max(1,...L.map(o=>o.fila+1),...cbx);
     for(let i=0;i<n;i++){const x=(H[i]||[])[0]??'';V.push([x!==''&&!isNaN(Number(x))?Number(x):x])}
     L.forEach(o=>{if(o.fila>=0){const v=o.pf+o.px;V[o.fila]=[v>0?v:'']}});
     document.querySelectorAll('[data-cbx]').forEach(c=>{if(c.checked)V[+c.dataset.cbx]=['']});
