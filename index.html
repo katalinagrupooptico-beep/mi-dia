@@ -295,32 +295,59 @@ async function chRegistrar(c,T,txt,fx){
   await saveCli(c.id,{notas,ultimo:HOY,hechoHoy:true,prox:d,motivo:fx?nota.slice(0,60):(T.nc?'Volver a escribir (no contestó)':c.motivo||'Seguimiento')});
   marcarHoja(c,nota,lab).catch(()=>{});
   return {ok:1,cid:c.id,n:c.n,lab,prox:d,u:{prev,tk}}}
-async function chProcesar(txt,force){
-  const T=chTipo(txt),fx=chFecha(txt);let L;
-  if(force)L=[cli(force)];else{const r=chClientes(txt);if(r.dudas&&r.dudas.length)return {dudas:r.dudas.map(c=>({id:c.id,n:c.n,b:locG(c)||c.barrio||''}))};L=r.L}
+async function chProcesar(txt,force,ov){ov=ov||{};
+  const T=ov.T||chTipo(txt),fx=ov.fx!==undefined?ov.fx:chFecha(txt),MO=ov.monto!=null?ov.monto:chMonto(txt),PZ=ov.pz!=null?ov.pz:chPiezas(txt);let L;
+  if(force)L=[cli(force)];else if(ov.L)L=ov.L;else if(ov.dudas)return {dudas:ov.dudas.map(c=>({id:c.id,n:c.n,b:locG(c)||c.barrio||''}))};else{const r=chClientes(txt);if(r.dudas&&r.dudas.length)return {dudas:r.dudas.map(c=>({id:c.id,n:c.n,b:locG(c)||c.barrio||''}))};L=r.L}
   if(!L.length){if(T.k==='tarea'){const k=newId('t');const f=fx||(+new Date().toLocaleString('en-US',{timeZone:TZ,hour:'numeric',hour12:false})<17?HOY:nextHabil(addD(HOY,1)));const n={t:txt.trim(),tipo:T.tipo,f,cid:'',hecha:false,por:'kata'};tareas[k]=n;save('tareas/'+k,n);return {ok:1,lab:'Tarea',n:'',prox:f,tarea:k}}
     return {nada:1}}
   const c=L[0];
   if(T.k==='tarea'){const out=[];for(const cc of L){const k=newId('t');const f=fx||(+new Date().toLocaleString('en-US',{timeZone:TZ,hour:'numeric',hour12:false})<17?HOY:nextHabil(addD(HOY,1)));const n={t:txt.trim(),tipo:T.tipo,f,cid:cc.id,hecha:false,por:'kata'};tareas[k]=n;save('tareas/'+k,n);out.push({ok:1,cid:cc.id,n:cc.n,lab:'Tarea · '+TIPOS[T.tipo],prox:f,tarea:k})}return out.length>1?{multi:out}:out[0]}
   if(T.k==='cobro'||T.k==='cobroF'){const P=Object.entries(cobros).filter(([,p])=>p.cid===c.id&&p.estado==='pendiente');
-    if(!P.length){if(T.k==='cobro')return {abrir:'cobroNuevo',cid:c.id,n:c.n,monto:chMonto(txt)};return chRegistrar(c,{lab:'Cobro',d:5},txt,fx)}
-    const [pid,p]=P.sort((a,b)=>Math.abs(Number(a[1].monto||0)-chMonto(txt))-Math.abs(Number(b[1].monto||0)-chMonto(txt)))[0];
+    if(!P.length){if(T.k==='cobro')return {abrir:'cobroNuevo',cid:c.id,n:c.n,monto:MO};return chRegistrar(c,{lab:'Cobro',d:5},txt,fx)}
+    const [pid,p]=P.sort((a,b)=>Math.abs(Number(a[1].monto||0)-MO)-Math.abs(Number(b[1].monto||0)-MO))[0];
     if(T.k==='cobroF'){const fp=fx||addD(HOY,5);const prevP=JSON.parse(JSON.stringify(p));const n=Object.assign({},p,{vence:fp,gestiones:(p.gestiones||[]).concat([{f:HOY,r:'dias',fp,nota:txt.trim()}])});cobros[pid]=n;save('cobros/'+pid,n);render();return {ok:1,cid:c.id,n:c.n,lab:'Cobro: paga el '+fmt(fp),prox:fp,u:{pid,prevP}}}
-    return {abrir:'cobro',pid,cid:c.id,n:c.n,monto:chMonto(txt)}}
-  if(T.k==='venta')return {abrir:'venta',cid:c.id,n:c.n,pz:chPiezas(txt),monto:chMonto(txt),txt:txt.trim()};
+    return {abrir:'cobro',pid,cid:c.id,n:c.n,monto:MO}}
+  if(T.k==='venta')return {abrir:'venta',cid:c.id,n:c.n,pz:PZ,monto:MO,txt:txt.trim()};
   if(L.length>1){const out=[];for(const cc of L)out.push(await chRegistrar(cc,T,txt,fx));return {multi:out}}
   return chRegistrar(c,T,txt,fx)}
+const CH_ACC={visita:{k:'c',lab:'Visita',d:15},mensaje:{k:'c',lab:'Mensaje',d:7},no_contesto:{k:'c',lab:'No contestó',nc:1},no_estaba:{k:'c',lab:'Visita: no estaba',d:7},no_interesa:{k:'c',lab:'No por ahora',d:45},nota:{k:'c',lab:'Contacto',d:7},tarea_llamar:{k:'tarea',tipo:'seg'},tarea_visitar:{k:'tarea',tipo:'visita'},tarea_cobrar:{k:'tarea',tipo:'cobro'},cobro_hecho:{k:'cobro'},cobro_promesa:{k:'cobroF'},venta:{k:'venta'}};
+async function chIA(raw){if(!sample)return null;
+  const C=allCli().filter(c=>c.etapa!=='descartado');const dia=new Date(HOY+'T12:00:00').toLocaleDateString('es-AR',{weekday:'long'});
+  const prompt=`Sos el asistente de Katalina, vendedora de armazones que visita ópticas en Córdoba. Ella te escribe rápido (con errores, sin tildes, abreviado) lo que hizo o tiene que hacer. Convertilo en registros.
+Hoy es ${dia} ${HOY}.
+Clientes (id|nombre|localidad):
+${C.map(c=>c.id+'|'+c.n+'|'+(c.loc||locG(c)||'')).join('\n')}
+
+Texto de Katalina:
+"""${raw}"""
+
+Devolvé SOLO un JSON, sin texto alrededor: {"items":[{"cid":"id del cliente o vacío","dudas":["ids posibles si no estás segura de cuál es"],"accion":"una de: visita, mensaje, no_contesto, no_estaba, no_interesa, nota, tarea_llamar, tarea_visitar, tarea_cobrar, cobro_hecho, cobro_promesa, venta","fecha":"YYYY-MM-DD de cuándo volver a contactar o de la tarea/promesa de pago, o vacío si no la dice","monto":0,"piezas":0,"nota":"resumen corto en sus palabras de lo que pasó con ese cliente"}]}
+Reglas: un item por cliente. Si menciona varios clientes con lo mismo, un item para cada uno. "Visité/pasé/fui" = visita. "Le escribí/mandé/llamé/hablé" = mensaje. "Hay que/tengo que llamar/escribir" = tarea_llamar. "Pagó/cobré/transfirió" = cobro_hecho. "Paga el viernes" = cobro_promesa. "Vendí/me compró/pedido" = venta. Fechas relativas (mañana, el lunes, la semana que viene = el lunes próximo, en 15 días) calculalas desde hoy. Si el cliente no está en la lista, cid vacío y dudas vacío. Si hay varios clientes parecidos y no queda claro, cid vacío y poné hasta 4 ids en dudas.`;
+  const r=await sample(prompt,{modelTier:'quick'});const t=String((r&&r.text)||'');const j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
+  const ids=new Set(C.map(c=>c.id));
+  return (j.items||[]).map(it=>{const T=CH_ACC[it.accion]||CH_ACC.nota;const f=/^\d{4}-\d{2}-\d{2}$/.test(it.fecha||'')&&it.fecha>=HOY?it.fecha:'';
+    const ov={T,fx:f,monto:Number(it.monto)||0,pz:Number(it.piezas)||0};
+    if(it.cid&&ids.has(it.cid))ov.L=[cli(it.cid)];else{const d=(it.dudas||[]).filter(x=>ids.has(x));if(d.length)ov.dudas=d.map(cli);else ov.L=[]}
+    return {line:String(it.nota||raw).trim(),ov}})}
 async function chEnviar(pref){const i=$('chq-'+pref);if(!i)return;const raw=i.value.trim();if(!raw)return;i.value='';(st.chd=st.chd||{})[pref]='';
-  const L=chLog();for(const line of raw.split(/\n|;/).map(s=>s.trim()).filter(Boolean)){const r=await chProcesar(line);
-    if(r.multi)r.multi.forEach((x,j)=>L.push({q:j?'':line,r:x}));else L.push({q:line,r});
-    if(r.abrir){chSave(L);chAbrir(r);return}}
-  chSave(L);render();setTimeout(()=>{const n=$('chq-'+pref);if(n)n.focus()},50)}
+  const L=chLog();
+  if(sample){L.push({q:raw,r:{pensando:1}});chSave(L);render();let R=null;try{R=await chIA(raw)}catch(e){R=null}
+    const L2=chLog();const pi=L2.findIndex(x=>x.r&&x.r.pensando&&x.q===raw);if(pi>=0)L2.splice(pi,1);
+    if(R&&R.length){let abrir=null;R.forEach((it,j)=>{L2.push({q:j?'':raw,r:{pend:1}})});chSave(L2);
+      let k=L2.length-R.length;for(const it of R){let r=await chProcesar(it.line,null,it.ov);if(r.multi)r=r.multi[0];if(r.dudas||r.nada)r.qq=it.line;const LL=chLog();LL[k]={q:LL[k].q,r,qq:it.line};chSave(LL);k++;if(r.abrir&&!abrir)abrir=r}
+      render();if(abrir)chAbrir(abrir);setTimeout(()=>{const n=$('chq-'+pref);if(n)n.focus()},50);return}
+    chSave(L2)}
+  const L3=chLog();for(const line of raw.split(/\n|;/).map(s=>s.trim()).filter(Boolean)){const r=await chProcesar(line);
+    if(r.multi)r.multi.forEach((x,j)=>L3.push({q:j?'':line,r:x}));else L3.push({q:line,r});
+    if(r.abrir){chSave(L3);chAbrir(r);return}}
+  chSave(L3);render();setTimeout(()=>{const n=$('chq-'+pref);if(n)n.focus()},50)}
 function chAbrir(r){
   if(r.abrir==='venta'){nuevaVenta(r.cid);setTimeout(()=>{if($('v-p')&&r.pz)$('v-p').value=r.pz;if($('v-d'))$('v-d').value=r.txt;if($('v-m')&&r.monto)$('v-m').value=r.monto},30);return}
   if(r.abrir==='cobro'){respuesta(r.pid);setTimeout(()=>{const p=cobros[r.pid];const pago=!r.monto||r.monto>=Number(p.monto||0);const b=document.querySelector('#r-ch [data-rr="'+(pago?'pago':'parcial')+'"]');if(b)b.click();setTimeout(()=>{if($('r-m')&&r.monto)$('r-m').value=r.monto},20)},30);return}
   if(r.abrir==='cobroNuevo'){toast('No tiene cobros pendientes cargados');formCobro(r.cid);return}}
 function chResHTML(r,i){
   if(!r)return '';
+  if(r.pensando||r.pend)return `<div class="sub">Anotando…</div>`;
   if(r.dudas)return `<div class="sub" style="margin-bottom:6px">¿Cuál de estas?</div><div class="chips" style="flex-wrap:wrap">${r.dudas.map(c=>`<button class="b" data-a="chPick" data-i="${i}" data-v="${esc(c.id)}">${esc(c.n)}${c.b?' · '+esc(c.b):''}</button>`).join('')}<button class="b" data-a="chOtra" data-i="${i}">Otra</button></div>`;
   if(r.nada)return `<div class="sub" style="margin-bottom:6px">No me di cuenta qué óptica es. Elegila:</div>${selCli('chs-'+i,allCli().filter(c=>c.etapa!=='descartado').sort((a,b)=>a.n.localeCompare(b.n)),'')}<div class="acts"><button class="b p" data-a="chPickSel" data-i="${i}">Listo</button><button class="b" data-a="chBorrar" data-i="${i}">Descartar</button></div>`;
   if(r.abrir)return `<div class="sub">${esc(r.n)} · ${r.abrir==='venta'?'venta':'cobro'} para revisar y guardar</div><div class="acts"><button class="b" data-a="chReabrir" data-i="${i}">Abrir</button></div>`;
@@ -345,7 +372,7 @@ async function chCambiarFecha(i,dd){const L=chLog(),x=L[i];if(!x||!x.r)return;co
   else if(r.u&&r.u.pid){const p=cobros[r.u.pid];const n=Object.assign({},p,{vence:f||addD(HOY,5)});cobros[r.u.pid]=n;save('cobros/'+r.u.pid,n);r.prox=n.vence}
   else if(r.cid){await saveCli(r.cid,{prox:f});r.prox=f}
   chSave(L);render();toast(f?'Vuelve '+fmt(f):'Sin fecha')}
-async function chElegir(i,cid){const L=chLog(),x=L[i];if(!x)return;const r=await chProcesar(x.q,cid);x.r=r.multi?r.multi[0]:r;chSave(L);if(r.abrir){chAbrir(r);return}render()}
+async function chElegir(i,cid){const L=chLog(),x=L[i];if(!x)return;const r=await chProcesar(x.qq||x.q,cid);x.r=r.multi?r.multi[0]:r;chSave(L);if(r.abrir){chAbrir(r);return}render()}
 function chAtrasadas(){const L=itemsHoy().filter(x=>!x.hecha&&x.f<HOY&&x.k!=='p');return L}
 let chLimpio=null;
 async function chLimpiar(){const L=chAtrasadas();const snap={t:[],c:[],v:[]};
